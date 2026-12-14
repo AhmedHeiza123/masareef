@@ -115,14 +115,30 @@ function voice(){
   const R=window.SpeechRecognition||window.webkitSpeechRecognition,mic=$("mic");
   const fallback="دوس على خانة الكتابة واستخدم مايك الكيبورد 🎤";
   if(!R){$("status").textContent="زر المايك مش مدعوم هنا. "+fallback;return}
-  const r=new R();r.lang="ar-EG";r.interimResults=true;
-  let on=false,said="",failed=false;
-  const set=v=>{on=v;mic.classList.toggle("on",v);mic.textContent=v?"⏹ خلصت":"🎤 اتكلم"};
-  r.onresult=e=>{const all=[...e.results];said=all.filter(x=>x.isFinal).map(x=>x[0].transcript).join(" ");$("status").textContent=all.map(x=>x[0].transcript).join(" ")};
-  r.onerror=e=>{failed=true;$("status").textContent=(e.error=="not-allowed"?"اسمح للمايك من إعدادات المتصفح، أو ":"المايك ما اشتغلش. ")+fallback};
-  r.onend=()=>{set(false);if(said)add(said);else if(!failed)$("status").textContent="ما سمعتش حاجة، جرّب تاني.";said=""};
+  let r=null,timer;
+  const look=on=>{mic.classList.toggle("on",on);mic.textContent=on?"⏹ خلصت":"🎤 اتكلم"};
+  function start(){
+    const rec=new R();let heard="",error="",done=false; // جلسة جديدة كل مرة
+    rec.lang="ar-EG";rec.interimResults=true;rec.continuous=false;
+    rec.finish=()=>{
+      if(done)return;done=true;clearTimeout(timer);r=null;look(false);
+      try{rec.abort()}catch(e){}
+      if(heard.trim())add(heard); // حتى لو الكلام ما اتثبتش
+      else $("status").textContent=(error=="not-allowed"||error=="service-not-allowed"?"المايك أو الإملاء مقفول من إعدادات الموبايل. ":"ما سمعتش حاجة"+(error?" ("+error+")":"")+". ")+fallback;
+    };
+    rec.onresult=e=>{if(done)return;heard=[...e.results].map(x=>x[0].transcript).join(" ");$("status").textContent=heard;
+      clearTimeout(timer);timer=setTimeout(rec.finish,2500)};
+    rec.onerror=e=>{error=e.error;rec.finish()};
+    rec.onend=rec.finish;
+    r=rec;look(true);$("status").textContent="سامعك…";
+    timer=setTimeout(rec.finish,8000);
+    try{rec.start()}catch(e){error="start";rec.finish()}
+  }
   mic.hidden=false;
-  mic.onclick=()=>{if(on){r.stop();return}said="";failed=false;try{r.start();set(true)}catch(e){$("status").textContent=fallback}};
+  mic.onclick=()=>{if(!r){start();return}
+    const rec=r;try{rec.stop()}catch(e){}
+    clearTimeout(timer);timer=setTimeout(rec.finish,1200)};
+  document.addEventListener("visibilitychange",()=>{if(document.hidden&&r)r.finish()});
 }
 try{items=JSON.parse(localStorage.getItem("exp"))||[]}catch(e){}
 render();voice();
