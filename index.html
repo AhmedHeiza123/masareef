@@ -1,0 +1,131 @@
+<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>مصاريفي بالصوت</title><link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icon-192.png"><meta name="theme-color" content="#0b7a63">
+<style>
+/* layout: mic on top, totals, then receipt-like ledger */
+:root{--bg:#eef3f1;--card:#fff;--fg:#14231f;--mute:#5b6f69;--line:#d5e0dc;--accent:#0b7a63;--on:#fff;--bad:#b3362b}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1715;--card:#17221f;--fg:#e6efec;--mute:#93a8a1;--line:#2a3a35;--accent:#3fc7a6;--on:#06241d;--bad:#ff8a7d;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f1715;--card:#17221f;--fg:#e6efec;--mute:#93a8a1;--line:#2a3a35;--accent:#3fc7a6;--on:#06241d;--bad:#ff8a7d;color-scheme:dark}
+body{background:var(--bg);color:var(--fg);margin:0;font:16px/1.6 system-ui,sans-serif;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+*{box-sizing:border-box}[hidden]{display:none!important}main{max-width:520px;margin:0 auto;padding-block:24px;display:flex;flex-direction:column;gap:16px}
+h1{font-size:1.5rem;font-weight:800;margin:0}
+p{margin:0}.mute{color:var(--mute);font-size:.875rem}
+button,input,select{font:inherit;color:inherit;border-radius:10px;border:1px solid var(--line);background:var(--card);padding:8px 12px;min-width:0}
+button{cursor:pointer}:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+#mic{align-self:center;width:130px;height:130px;border-radius:50%;background:var(--accent);color:var(--on);border:0;font-weight:800;font-size:1.1rem}
+#mic.on{background:var(--bad);animation:p 1.2s infinite}@keyframes p{50%{transform:scale(1.07)}}
+@media (prefers-reduced-motion:reduce){#mic.on{animation:none}}
+#status{text-align:center;min-height:1.6em}
+form{display:flex;gap:8px}form input{flex:1}
+.tot{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.tot div{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px}
+.tot b{display:block;font-size:1.6rem;font-variant-numeric:tabular-nums}
+#cats{display:flex;flex-direction:column;gap:6px}
+.bar{display:grid;grid-template-columns:80px 1fr auto;gap:8px;align-items:center;font-size:.875rem}
+.bar i{display:block;height:8px;border-radius:4px;background:var(--accent)}
+ul{list-style:none;margin:0;padding:0}
+li{display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px dashed var(--line)}
+li div{flex:1;min-width:0;overflow-wrap:anywhere}li b{font-variant-numeric:tabular-nums}
+li button{padding:2px 10px;color:var(--bad)}
+</style></head><body>
+<main dir="rtl" lang="ar">
+<header><h1>مصاريفي بالصوت</h1><p class="mute">قول مثلاً: «صرفت خمسين ريال بنزين وعشرين قهوة»</p></header>
+<button id="mic" hidden>🎤 اتكلم</button>
+<p id="status" class="mute" aria-live="polite"></p>
+<form id="f"><input id="txt" placeholder="أو اكتب هنا: ٣٥ غدا" aria-label="المصروف"><button>سجّل</button></form>
+<div class="tot"><div>النهارده<b id="day">0</b></div><div>الشهر ده<b id="month">0</b></div></div>
+<div id="cats"></div>
+<ul id="list"></ul>
+<button id="csv" hidden>تنزيل ملف Excel (CSV)</button>
+<button id="bak">نسخة احتياطية</button>
+<label class="mute">استرجاع نسخة <input type="file" id="res" accept=".json,application/json"></label>
+<p id="where" class="mute"></p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const CATS={"أكل":/غدا|غدى|عشا|فطار|اكل|مطعم|قهو|شاي|كافي|وجب|سندوتش|عصير/,"مواصلات":/بنزين|تاكسي|اوبر|كريم|مترو|باص|مواقف|غسيل|عربي|سيار/,"بيت":/ايجار|كهرب|مياه|ميه|نت|انترنت|غاز|فاتور|موبايل|رصيد/,"سوبرماركت":/سوبر|بقال|خضار|فاكه|لحم|فراخ|لبن|عيش|خبز|ميره|لولو|كارفور/,"صحة":/دوا|دواء|صيدلي|دكتور|طبيب|عياد/};
+const norm=s=>s.replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/٫/g,".").replace(/(\d)[,٬](?=\d{3})/g,"$1").replace(/[أإآ]/g,"ا").replace(/[ً-ْ]/g,"");
+const catOf=s=>Object.keys(CATS).find(k=>CATS[k].test(norm(s)))||"أخرى";
+const valid=a=>a.filter(x=>x&&x.amount>0&&x.amount<1e7).map(x=>({amount:Math.round(x.amount*100)/100,category:(x.category in CATS)?x.category:"أخرى",note:String(x.note||"").slice(0,80)}));
+const W={"واحد":1,"اتنين":2,"اثنين":2,"تلاته":3,"تلات":3,"ثلاثه":3,"اربعه":4,"اربع":4,"خمسه":5,"خمس":5,"سته":6,"ست":6,"سبعه":7,"سبع":7,"تمانيه":8,"ثمانيه":8,"تمن":8,"تسعه":9,"تسع":9,"عشره":10,"عشر":10,"حداشر":11,"اتناشر":12,"تلتاشر":13,"اربعتاشر":14,"خمستاشر":15,"ستاشر":16,"سبعتاشر":17,"تمنتاشر":18,"تسعتاشر":19,"عشرين":20,"تلاتين":30,"ثلاثين":30,"اربعين":40,"خمسين":50,"ستين":60,"سبعين":70,"تمانين":80,"ثمانين":80,"تسعين":90,"ميه":100,"مايه":100,"مئه":100,"ميت":100,"ميتين":200,"مئتين":200,"تلتميه":300,"ربعميه":400,"خمسميه":500,"ستميه":600,"سبعميه":700,"تمنميه":800,"تسعميه":900,"الف":1000,"الاف":1000,"الفين":2000};
+function wordsToDigits(s){
+  const out=[];let total=0,open=false;
+  const flush=()=>{if(open)out.push(String(total));total=0;open=false};
+  for(const raw of s.split(/\s+/)){
+    let w=raw.replace(/ة/g,"ه"),and=false;
+    if(!(w in W)&&w[0]=="و"&&(w.slice(1) in W||w=="ونص"||w=="وربع")){w=w.slice(1);and=true}
+    if(open&&and&&(w=="نص"||w=="ربع")){total+=w=="نص"?.5:.25;continue}
+    if(w in W){const v=W[w];
+      if(open&&!and&&v==1000&&total<1000){total*=1000;continue}
+      if(open&&!and&&v==100&&total<10){total*=100;continue}
+      if(open&&!and)flush();
+      total+=v;open=true;continue}
+    flush();out.push(raw);
+  }
+  flush();return out.join(" ");
+}
+function localParse(t){
+  const s=wordsToDigits(norm(t)),m=[...s.matchAll(/\d+(\.\d+)?/g)];
+  return valid(m.map((n,i)=>{const seg=s.slice(i?n.index:0,i+1<m.length?m[i+1].index:s.length);
+    const note=seg.replace(n[0],"").replace(/صرفت|دفعت|ريال|جنيه/g,"").trim().replace(/\s+و$/,"");
+    return{amount:+n[0],category:catOf(note),note}}));
+}
+let items=[];
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+const save=()=>localStorage.setItem("exp",JSON.stringify(items));
+function add(t){
+  t=t.trim();if(!t)return false;
+  const found=localParse(t);
+  if(!found.length){$("status").textContent="ملقيتش مبلغ في: «"+t+"». قوله تاني مع الرقم.";return false}
+  const before=items;
+  items=[...found.map(x=>({...x,at:Date.now(),id:uid()})),...items];
+  try{save()}catch(e){items=before;$("status").textContent="الحفظ فشل، ذاكرة المتصفح مقفولة أو مليانة.";return false}
+  render();$("status").textContent="اتسجل: "+found.map(x=>x.amount+" "+x.category).join("، ");return true;
+}
+function el(tag,text){const e=document.createElement(tag);if(text!=null)e.textContent=text;return e}
+const fmt=n=>n.toLocaleString("en",{maximumFractionDigits:2});
+function render(){
+  const now=new Date(),mine=items.slice().sort((a,b)=>b.at-a.at);
+  const inMonth=mine.filter(x=>{const d=new Date(x.at);return d.getMonth()==now.getMonth()&&d.getFullYear()==now.getFullYear()});
+  const sum=a=>a.reduce((s,x)=>s+x.amount,0);
+  $("month").textContent=fmt(sum(inMonth));
+  $("day").textContent=fmt(sum(inMonth.filter(x=>new Date(x.at).getDate()==now.getDate())));
+  const by={};inMonth.forEach(x=>by[x.category]=(by[x.category]||0)+x.amount);
+  const max=Math.max(...Object.values(by),1);
+  $("cats").replaceChildren(...Object.entries(by).sort((a,b)=>b[1]-a[1]).map(([k,v])=>{const r=el("div");r.className="bar";const w=el("span"),i=el("i");i.style.width=v/max*100+"%";w.append(i);r.append(el("span",k),w,el("b",fmt(v)));return r}));
+  $("list").replaceChildren(...mine.slice(0,100).map(x=>{const li=el("li"),d=el("div"),del=el("button","✕");
+    d.append(el("span",x.note||x.category),el("br"),el("small",x.category+" · "+new Date(x.at).toLocaleDateString("ar-EG",{day:"numeric",month:"short"})));
+    del.setAttribute("aria-label","حذف");
+    del.onclick=async()=>{if(del.textContent=="✕"){del.textContent="امسح؟";return}
+      items=items.filter(y=>y.id!=x.id);save();render()};
+    li.append(d,el("b",fmt(x.amount)),del);return li}));
+  if(!mine.length)$("list").append(el("li","لسه مفيش مصاريف. أول ما تسجل هتظهر هنا."));
+  $("csv").hidden=!mine.length;
+}
+$("f").onsubmit=e=>{e.preventDefault();if(add($("txt").value))$("txt").value=""};
+$("csv").onclick=()=>{const q=s=>'"'+String(s).replace(/^([=+\-@])/,"'$1").replace(/"/g,'""')+'"';
+  download("masareef.csv","\ufeffالتاريخ,المبلغ,التصنيف,الوصف\n"+items.map(x=>[new Date(x.at).toLocaleDateString("en-CA"),x.amount,q(x.category),q(x.note)].join(",")).join("\n"))};
+function download(name,data){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([data]));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
+$("bak").onclick=()=>download("masareef-backup.json",JSON.stringify(items));
+$("res").onchange=async e=>{try{
+  const data=JSON.parse(await e.target.files[0].text()),have=new Set(items.map(x=>x.id));
+  const fresh=data.filter(x=>x&&x.id&&!have.has(x.id)&&Number.isFinite(x.at)).flatMap(x=>valid([x]).map(v=>({...v,at:x.at,id:String(x.id)})));
+  items=[...items,...fresh];save();render();$("status").textContent="رجّعت "+fresh.length+" مصروف.";
+}catch(err){$("status").textContent="الملف ده مش نسخة احتياطية صالحة."}e.target.value=""};
+function voice(){
+  const R=window.SpeechRecognition||window.webkitSpeechRecognition,mic=$("mic");
+  const fallback="دوس على خانة الكتابة واستخدم مايك الكيبورد 🎤";
+  if(!R){$("status").textContent="زر المايك مش مدعوم هنا. "+fallback;return}
+  const r=new R();r.lang="ar-EG";r.interimResults=true;
+  let on=false,said="",failed=false;
+  const set=v=>{on=v;mic.classList.toggle("on",v);mic.textContent=v?"⏹ خلصت":"🎤 اتكلم"};
+  r.onresult=e=>{const all=[...e.results];said=all.filter(x=>x.isFinal).map(x=>x[0].transcript).join(" ");$("status").textContent=all.map(x=>x[0].transcript).join(" ")};
+  r.onerror=e=>{failed=true;$("status").textContent=(e.error=="not-allowed"?"اسمح للمايك من إعدادات المتصفح، أو ":"المايك ما اشتغلش. ")+fallback};
+  r.onend=()=>{set(false);if(said)add(said);else if(!failed)$("status").textContent="ما سمعتش حاجة، جرّب تاني.";said=""};
+  mic.hidden=false;
+  mic.onclick=()=>{if(on){r.stop();return}said="";failed=false;try{r.start();set(true)}catch(e){$("status").textContent=fallback}};
+}
+try{items=JSON.parse(localStorage.getItem("exp"))||[]}catch(e){}
+render();voice();
+$("where").textContent="المصاريف محفوظة على الموبايل ده بس. اعمل نسخة احتياطية من وقت للتاني.";
+if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
+</script></body></html>
