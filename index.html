@@ -36,6 +36,9 @@ li button{padding:2px 10px;color:var(--bad)}
 <button id="csv" hidden>تنزيل ملف Excel (CSV)</button>
 <button id="bak">نسخة احتياطية</button>
 <label class="mute">استرجاع نسخة <input type="file" id="res" accept=".json,application/json"></label>
+<form id="login" hidden style="flex-direction:column"><input id="em" type="email" autocomplete="username" placeholder="الإيميل" required><input id="pw" type="password" autocomplete="current-password" placeholder="كلمة السر" required><button>دخول وتفعيل المزامنة</button></form>
+<button id="now" hidden>زامن دلوقتي</button>
+<p id="sync" class="mute" aria-live="polite"></p>
 <p id="where" class="mute"></p>
 </main>
 <script>
@@ -84,12 +87,12 @@ function add(t){
   const before=items;
   items=[...found.map(x=>({...x,at:Date.now(),id:uid()})),...items];
   try{save()}catch(e){items=before;$("status").textContent="الحفظ فشل، ذاكرة المتصفح مقفولة أو مليانة.";return false}
-  render();$("status").textContent="اتسجل: "+found.map(x=>x.amount+" "+x.category).join("، ");return true;
+  render();sync();$("status").textContent="اتسجل: "+found.map(x=>x.amount+" "+x.category).join("، ");return true;
 }
 function el(tag,text){const e=document.createElement(tag);if(text!=null)e.textContent=text;return e}
 const fmt=n=>n.toLocaleString("en",{maximumFractionDigits:2});
 function render(){
-  const now=new Date(),mine=items.slice().sort((a,b)=>b.at-a.at);
+  const now=new Date(),mine=items.filter(x=>!x.del).sort((a,b)=>b.at-a.at);
   const inMonth=mine.filter(x=>{const d=new Date(x.at);return d.getMonth()==now.getMonth()&&d.getFullYear()==now.getFullYear()});
   const sum=a=>a.reduce((s,x)=>s+x.amount,0);
   $("month").textContent=fmt(sum(inMonth));
@@ -101,20 +104,20 @@ function render(){
     d.append(el("span",x.note||x.category),el("br"),el("small",x.category+" · "+new Date(x.at).toLocaleDateString("ar-EG",{day:"numeric",month:"short"})));
     del.setAttribute("aria-label","حذف");
     del.onclick=async()=>{if(del.textContent=="✕"){del.textContent="امسح؟";return}
-      items=items.filter(y=>y.id!=x.id);save();render()};
+      items=items.map(y=>y.id==x.id?{...y,del:1,s:0}:y);save();render();sync()};
     li.append(d,el("b",fmt(x.amount)),del);return li}));
   if(!mine.length)$("list").append(el("li","لسه مفيش مصاريف. أول ما تسجل هتظهر هنا."));
   $("csv").hidden=!mine.length;
 }
 $("f").onsubmit=e=>{e.preventDefault();if(add($("txt").value))$("txt").value=""};
 $("csv").onclick=()=>{const q=s=>'"'+String(s).replace(/^([=+\-@])/,"'$1").replace(/"/g,'""')+'"';
-  download("masareef.csv","\ufeffالتاريخ,المبلغ,التصنيف,الوصف\n"+items.map(x=>[new Date(x.at).toLocaleDateString("en-CA"),x.amount,q(x.category),q(x.note)].join(",")).join("\n"))};
+  download("masareef.csv","\ufeffالتاريخ,المبلغ,التصنيف,الوصف\n"+items.filter(x=>!x.del).map(x=>[new Date(x.at).toLocaleDateString("en-CA"),x.amount,q(x.category),q(x.note)].join(",")).join("\n"))};
 function download(name,data){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([data]));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
-$("bak").onclick=()=>download("masareef-backup.json",JSON.stringify(items));
+$("bak").onclick=()=>download("masareef-backup.json",JSON.stringify(items.filter(x=>!x.del).map(({s,...x})=>x)));
 $("res").onchange=async e=>{try{
   const data=JSON.parse(await e.target.files[0].text()),have=new Set(items.map(x=>x.id));
   const fresh=data.filter(x=>x&&x.id&&!have.has(x.id)&&Number.isFinite(x.at)).flatMap(x=>valid([x]).map(v=>({...v,at:x.at,id:String(x.id)})));
-  items=[...items,...fresh];save();render();$("status").textContent="رجّعت "+fresh.length+" مصروف.";
+  items=[...items,...fresh];save();render();sync();$("status").textContent="رجّعت "+fresh.length+" مصروف.";
 }catch(err){$("status").textContent="الملف ده مش نسخة احتياطية صالحة."}e.target.value=""};
 function voice(){
   const mic=$("mic");mic.hidden=false;
@@ -123,6 +126,68 @@ function voice(){
 }
 try{items=JSON.parse(localStorage.getItem("exp"))||[]}catch(e){}
 render();voice();
-$("where").textContent="المصاريف محفوظة على الموبايل ده بس. اعمل نسخة احتياطية من وقت للتاني.";
+// ---- المزامنة (Supabase). حط قيم مشروعك هنا. مفتاح publishable/anon مسموح يبقى ظاهر، والحماية بـ RLS ----
+const SB_URL="https://dtrnffrqspturzbcoqve.supabase.co",SB_KEY="sb_publishable_BXVXp_kbgwgiY2F9jtbX-A_NvbgRHRx";
+let session=null,busy=false,again=false;
+try{session=JSON.parse(localStorage.getItem("sb"))}catch(e){}
+const note=t=>$("sync").textContent=t;
+function showSync(){
+  const on=!!(SB_URL&&SB_KEY);
+  $("login").hidden=!on||!!session;$("login").style.display=$("login").hidden?"none":"flex";
+  $("now").hidden=!on||!session;
+  $("where").textContent=on&&session?"المزامنة شغالة: مصاريفك محفوظة على الجهاز وعلى حسابك.":"المصاريف محفوظة على الموبايل ده بس. اعمل نسخة احتياطية من وقت للتاني.";
+}
+async function auth(type,body){
+  const r=await fetch(SB_URL+"/auth/v1/token?grant_type="+type,{method:"POST",headers:{apikey:SB_KEY,"Content-Type":"application/json"},body:JSON.stringify(body)});
+  if(!r.ok){const e=new Error("auth");e.status=r.status;throw e}
+  const d=await r.json();
+  session={access:d.access_token,refresh:d.refresh_token,exp:Date.now()+d.expires_in*1000,user:d.user.id};
+  localStorage.setItem("sb",JSON.stringify(session));
+}
+async function rest(query,opt={}){
+  const r=await fetch(SB_URL+"/rest/v1/expenses"+query,{...opt,headers:{apikey:SB_KEY,Authorization:"Bearer "+session.access,"Content-Type":"application/json",...opt.headers}});
+  if(!r.ok)throw new Error("HTTP "+r.status);
+  return r;
+}
+async function push(rows,mode){
+  if(!rows.length)return;
+  await rest("?on_conflict=user_id,id",{method:"POST",headers:{Prefer:"resolution="+mode+"-duplicates,return=minimal"},
+    body:JSON.stringify(rows.map(x=>({id:x.id,amount:x.amount,category:x.category,note:x.note,at:x.at,deleted:!!x.del})))});
+}
+async function sync(){
+  if(!SB_URL||!SB_KEY||!session)return;
+  if(busy){again=true;return}
+  busy=true;note("بزامن…");
+  try{
+    if(Date.now()>session.exp-60000)await auth("refresh_token",{refresh_token:session.refresh});
+    const dirty=items.filter(x=>!x.s);
+    // الجديد ما يكتبش فوق الموجود (عشان مايرجعش حاجة اتمسحت)، والمسح يكتب فوقه
+    await push(dirty.filter(x=>!x.del),"ignore");
+    await push(dirty.filter(x=>x.del),"merge");
+    const remote=[];
+    for(;;){const page=await(await rest("?select=*&order=at.desc,id&limit=1000&offset="+remote.length)).json();
+      if(!page.length)break;remote.push(...page)}
+    const sent=new Map(dirty.map(x=>[x.id,!!x.del]));
+    const all=new Map(items.map(x=>[x.id,sent.get(x.id)===!!x.del?{...x,s:1}:x]));
+    for(const r of remote){const mine=all.get(r.id);
+      if(mine&&mine.del&&!r.deleted)continue; // المسح ما يرجعش
+      all.set(r.id,{id:r.id,amount:+r.amount,category:r.category,note:r.note,at:+r.at,s:1,...(r.deleted?{del:1}:{})})}
+    items=[...all.values()];save();render();
+    note("آخر مزامنة: "+new Date().toLocaleTimeString("ar-EG",{hour:"numeric",minute:"2-digit"}));
+  }catch(e){
+    if(e.message=="auth"&&e.status>=400&&e.status<500){session=null;localStorage.removeItem("sb");showSync();note("الجلسة انتهت، ادخل تاني.")}
+    else note("المزامنة ما تمتش، مصاريفك محفوظة هنا وهنجرب تاني.");
+  }
+  busy=false;if(again){again=false;sync()}
+}
+$("login").onsubmit=async e=>{e.preventDefault();note("بدخل…");
+  try{await auth("password",{email:$("em").value.trim(),password:$("pw").value})}
+  catch(err){note(err.message=="auth"?"الإيميل أو كلمة السر غلط.":"مفيش اتصال، جرّب تاني.");return}
+  $("pw").value="";showSync();sync()};
+$("now").onclick=sync;
+addEventListener("online",sync);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)sync()});
+setInterval(()=>{if(!document.hidden)sync()},60000);
+showSync();sync();
 if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
 </script></body></html>
