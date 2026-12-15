@@ -282,7 +282,7 @@ $("login").onsubmit=async e=>{e.preventDefault();note("بدخل…");
 $("now").onclick=sync;
 addEventListener("online",sync);
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)sync()});
-setInterval(()=>{if(!document.hidden)sync()},60000);
+setInterval(sync,30*60*1000); // كل نصف ساعة طول ما التطبيق مفتوح
 showSync();sync();
 if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
 </script></body></html>
